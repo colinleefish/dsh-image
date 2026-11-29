@@ -1,5 +1,6 @@
-# Look at upstream dsh-v* tags, publish the next newer image from main, record it.
+# Look at upstream dsh-v* tags, bake every pending newer image, record in images.json.
 # Does not follow npm dist-tags (latest/next). Does not create git tags or GitHub Releases.
+# Does not rewrite Makefile/Dockerfile DSH_VERSION — catalog is the only bake memory.
 name: Publish image
 
 on:
@@ -45,11 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Load pins from Makefile
+      - name: Load tool pins from Makefile
         run: |
           set -euo pipefail
           {
-            echo "DSH_VERSION=$(grep -E '^DSH_VERSION \?=' Makefile | sed 's/^DSH_VERSION ?= //')"
             echo "PNPM_VERSION=$(grep -E '^PNPM_VERSION \?=' Makefile | sed 's/^PNPM_VERSION ?= //')"
             echo "UV_VERSION=$(grep -E '^UV_VERSION \?=' Makefile | sed 's/^UV_VERSION ?= //')"
           } >>"${GITHUB_ENV}"
@@ -79,7 +79,6 @@ jobs:
           fi
           python3 scripts/dsh_catalog.py plan \
             --upstream-file "${tmp}/upstream.txt" \
-            --main-version "${DSH_VERSION}" \
             --force "${FORCE_VERSION}" \
             --force-rebuild "${rebuild}" \
             --pattern "${TAG_SUFFIX_PATTERN}" \
@@ -89,15 +88,6 @@ jobs:
       - name: Stop
         if: steps.plan.outputs.action == 'none' || steps.plan.outputs.dry_run == 'true'
         run: echo "${{ steps.plan.outputs.reason }}"
-
-      - name: Bump pin
-        if: steps.plan.outputs.action != 'none' && steps.plan.outputs.dry_run != 'true' && steps.plan.outputs.bump_pin == 'true'
-        env:
-          SYNC_VERSION: ${{ steps.plan.outputs.version }}
-        run: |
-          set -euo pipefail
-          chmod +x scripts/bump-dsh-version.sh
-          ./scripts/bump-dsh-version.sh "${SYNC_VERSION}"
 
       - name: Version consistency
         if: steps.plan.outputs.action != 'none' && steps.plan.outputs.dry_run != 'true'
@@ -126,75 +116,32 @@ jobs:
           username: ${{ secrets.ACR_USERNAME }}
           password: ${{ secrets.ACR_PASSWORD }}
 
-      - name: Inspect existing image
-        id: existing
-        if: steps.plan.outputs.action != 'none' && steps.plan.outputs.dry_run != 'true' && github.event.inputs.force != 'true'
+      - name: Drain publish queue
+        if: steps.plan.outputs.action != 'none' && steps.plan.outputs.dry_run != 'true'
         env:
-          SYNC_VERSION: ${{ steps.plan.outputs.version }}
-        run: bash scripts/inspect-dsh-image.sh
-
-      - name: Build and push both registries
-        id: build
-        if: >
-          steps.plan.outputs.action != 'none' &&
-          steps.plan.outputs.dry_run != 'true' &&
-          (github.event.inputs.force == 'true' || steps.existing.outputs.found != 'true')
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          provenance: false
-          sbom: false
-          platforms: ${{ env.PLATFORMS }}
-          tags: |
-            ${{ env.DOCKERHUB_IMAGE }}:${{ steps.plan.outputs.version }}
-            ${{ env.ACR_IMAGE }}:${{ steps.plan.outputs.version }}
-          build-args: |
-            DSH_VERSION=${{ steps.plan.outputs.version }}
-            IMAGE_VERSION=${{ steps.plan.outputs.version }}
-            IMAGE_REVISION=${{ github.sha }}
-            PNPM_VERSION=${{ env.PNPM_VERSION }}
-            UV_VERSION=${{ env.UV_VERSION }}
-            NODE_IMAGE=docker.io/library/node:24-trixie
-            NPM_REGISTRY=https://registry.npmmirror.com
-            PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-
-      - name: Collect digests
-        id: digests
-        if: steps.build.outcome == 'success'
-        env:
-          VERSION: ${{ steps.plan.outputs.version }}
+          VERSIONS_JSON: ${{ steps.plan.outputs.versions }}
+          FORCE_REBUILD: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          digest_of() {
-            docker buildx imagetools inspect "$1" | awk '/^Digest:/{print $2; exit}'
-          }
-          hub_digest="$(digest_of "${DOCKERHUB_IMAGE}:${VERSION}")"
-          acr_digest="$(digest_of "${ACR_IMAGE}:${VERSION}")"
-          if [[ -z "${hub_digest}" || -z "${acr_digest}" ]]; then
-            echo "missing digest(s): hub=${hub_digest:-empty} acr=${acr_digest:-empty}" >&2
+          chmod +x scripts/publish-one-version.sh scripts/record-dsh-publish.sh scripts/record-dsh-skip.sh
+          mapfile -t versions < <(python3 -c 'import json,os; print("\n".join(json.loads(os.environ["VERSIONS_JSON"])))')
+          if [[ ${#versions[@]} -eq 0 ]]; then
+            echo "empty publish queue" >&2
             exit 1
           fi
-          {
-            echo "hub_digest=${hub_digest}"
-            echo "acr_digest=${acr_digest}"
-          } >>"${GITHUB_OUTPUT}"
-          echo "${hub_digest}  ${DOCKERHUB_IMAGE}:${VERSION}"
-          echo "${acr_digest}  ${ACR_IMAGE}:${VERSION}"
-
-      - name: Record published image
-        if: >
-          steps.plan.outputs.action != 'none' &&
-          steps.plan.outputs.dry_run != 'true' &&
-          (steps.existing.outputs.found == 'true' || steps.build.outcome == 'success')
-        env:
-          SYNC_VERSION: ${{ steps.plan.outputs.version }}
-          HUB_DIGEST: ${{ steps.existing.outputs.hub_digest || steps.digests.outputs.hub_digest }}
-          ACR_DIGEST: ${{ steps.existing.outputs.acr_digest || steps.digests.outputs.acr_digest }}
-        run: bash scripts/record-dsh-publish.sh
-
-      - name: Record skipped version
-        if: failure() && steps.build.conclusion == 'failure'
-        env:
-          SYNC_VERSION: ${{ steps.plan.outputs.version }}
-        run: bash scripts/record-dsh-skip.sh "image build failed"
+          failed=0
+          for version in "${versions[@]}"; do
+            echo "::group::Publish ${version}"
+            if SYNC_VERSION="${version}" FORCE_REBUILD="${FORCE_REBUILD:-false}" \
+              bash scripts/publish-one-version.sh; then
+              echo "ok ${version}"
+            else
+              echo "failed ${version} (recorded skip if possible); continuing queue" >&2
+              failed=$((failed + 1))
+            fi
+            echo "::endgroup::"
+          done
+          if [[ "${failed}" -gt 0 ]]; then
+            echo "${failed} version(s) failed in this queue" >&2
+            exit 1
+          fi

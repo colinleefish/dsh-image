@@ -3,7 +3,8 @@
 
 images.json is the machine record. IMAGES.md is the human directory
 (newest semver first). Timed publishes never rebuild a version already
-in published; failed builds go to skipped.
+in published; failed builds go to skipped. CI does not maintain a
+DSH_VERSION pin — the catalog is the only bake memory.
 """
 
 from __future__ import annotations
@@ -215,27 +216,26 @@ def plan(
     *,
     upstream: set[str],
     catalog: dict,
-    main_pin: str,
     force: str = "",
     force_rebuild: bool = False,
     pattern: re.Pattern[str] = DEFAULT_PATTERN,
 ) -> dict[str, str]:
-    """Pick at most one version to publish.
+    """Build the publish queue from upstream tags vs images.json.
 
-    Scheduled runs publish the lowest upstream version that is newer than
-    the highest published image, is not skipped, and is not already published.
+    Scheduled runs enqueue every upstream version newer than the highest
+    published image that is not already published or skipped, oldest first.
     """
-    if pattern.fullmatch(main_pin) is None:
-        raise CatalogError(f"main pin is not a dsh version: {main_pin}")
     if not upstream:
         raise CatalogError("upstream tag list is empty")
-    for version in published_versions(catalog) + skipped_versions(catalog) + [main_pin]:
+    for version in published_versions(catalog) + skipped_versions(catalog):
         if pattern.fullmatch(version) is None:
             raise CatalogError(f"not a dsh version: {version}")
 
     published = set(published_versions(catalog))
     skipped = set(skipped_versions(catalog))
-    floor = highest_published(catalog) if published else main_pin
+    if not published:
+        raise CatalogError("published catalog is empty")
+    floor = highest_published(catalog)
 
     if force:
         if pattern.fullmatch(force) is None:
@@ -244,31 +244,31 @@ def plan(
             raise CatalogError(f"upstream has no tag {TAG_PREFIX}{force}")
         if force in published and not force_rebuild:
             return _none(force, f"{force} is already published")
-        bump = version_key(force) > version_key(main_pin)
         action = "rebuild" if force in published else "publish"
-        return {
-            "action": action,
-            "version": force,
-            "bump_pin": "true" if bump else "false",
-            "reason": f"{action} {force}",
-        }
+        return _queue(action, [force], f"{action} {force}")
 
-    newer = [
-        version
-        for version in upstream
-        if version_key(version) > version_key(floor)
-        and version not in published
-        and version not in skipped
-    ]
-    if not newer:
+    queue = sorted(
+        [
+            version
+            for version in upstream
+            if version_key(version) > version_key(floor)
+            and version not in published
+            and version not in skipped
+        ],
+        key=version_key,
+    )
+    if not queue:
         return _none("", f"no upstream version newer than {floor}")
-    target = min(newer, key=version_key)
-    bump = version_key(target) > version_key(main_pin)
+    reason = f"publish {len(queue)} version(s) newer than {floor}: {', '.join(queue)}"
+    return _queue("publish", queue, reason)
+
+
+def _queue(action: str, versions: list[str], reason: str) -> dict[str, str]:
     return {
-        "action": "publish",
-        "version": target,
-        "bump_pin": "true" if bump else "false",
-        "reason": f"publish {target} (newer than {floor})",
+        "action": action,
+        "version": versions[0] if versions else "",
+        "versions": json.dumps(versions, separators=(",", ":")),
+        "reason": reason.replace("\n", " "),
     }
 
 
@@ -276,7 +276,7 @@ def _none(version: str, reason: str) -> dict[str, str]:
     return {
         "action": "none",
         "version": version,
-        "bump_pin": "false",
+        "versions": "[]",
         "reason": reason.replace("\n", " "),
     }
 
@@ -284,7 +284,11 @@ def _none(version: str, reason: str) -> dict[str, str]:
 def _write_github_output(path: str, values: dict[str, str]) -> None:
     with Path(path).open("a", encoding="utf-8") as handle:
         for key, value in values.items():
-            handle.write(f"{key}={value}\n")
+            # JSON arrays need a delimiter block so commas are not split.
+            if key == "versions":
+                handle.write(f"{key}<<EOF\n{value}\nEOF\n")
+            else:
+                handle.write(f"{key}={value}\n")
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
@@ -293,14 +297,13 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     chosen = plan(
         upstream=read_upstream(Path(args.upstream_file), pattern),
         catalog=catalog,
-        main_pin=args.main_version,
         force=args.force,
         force_rebuild=args.force_rebuild == "true",
         pattern=pattern,
     )
     chosen["dry_run"] = "true" if args.dry_run == "true" else "false"
     print(
-        "action={action} version={version} bump_pin={bump_pin} dry_run={dry_run}".format(
+        "action={action} version={version} versions={versions} dry_run={dry_run}".format(
             **chosen
         )
     )
@@ -337,25 +340,12 @@ def _cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_assert_pin(args: argparse.Namespace) -> int:
-    highest = highest_published(load_catalog())
-    if highest != args.version:
-        print(
-            f"catalog highest {highest} does not match pin {args.version}",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"catalog highest ok: {highest}")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     plan_p = sub.add_parser("plan")
     plan_p.add_argument("--upstream-file", required=True)
-    plan_p.add_argument("--main-version", required=True)
     plan_p.add_argument("--catalog", default="")
     plan_p.add_argument("--force", default="")
     plan_p.add_argument("--force-rebuild", default="false")
@@ -379,10 +369,6 @@ def main(argv: list[str] | None = None) -> int:
 
     rend = sub.add_parser("render")
     rend.set_defaults(func=_cmd_render)
-
-    pin = sub.add_parser("assert-pin")
-    pin.add_argument("version")
-    pin.set_defaults(func=_cmd_assert_pin)
 
     args = parser.parse_args(argv)
     try:

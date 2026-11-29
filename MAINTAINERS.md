@@ -19,19 +19,17 @@
 
 | 用途 | 形式 | 示例 |
 | --- | --- | --- |
-| 仓库 pin / `DSH_VERSION` | 清单里最高的已发布版本 | `0.2.3-alpha.2` |
+| 已发布记忆 | [`images.json`](images.json) / [`IMAGES.md`](IMAGES.md) | 最新版本在最前面 |
 | 镜像 tag（ACR / Docker Hub） | 与 npm 相同（**不要**加 `v`） | `0.2.3-alpha.2` |
-| 本仓库记录 | [`IMAGES.md`](IMAGES.md) / `images.json` | 最新版本在最前面 |
+| 本地默认 `DSH_VERSION` | 仅方便 `make build`；**不是**发布游标，CI 不改它 | `0.2.3-alpha.2` |
 
 镜像 tag 不加 `v`，是因为 Harness 的权威版本号在 **npm 与 `package.json` 的 `"version"` 字段**，不是上游 GitHub Release 标题里的 `v…`。`docker pull …:0.2.3-alpha.2` 应与 `npm i @deepseek-ai/dsh@0.2.3-alpha.2` 同一串数字。
 
-本仓库 **不维护 git tag，也不发 GitHub Release**。已发布镜像只记在 `images.json`（机器可读）和 `IMAGES.md`（目录）。
+本仓库 **不维护 git tag，也不发 GitHub Release**。已发布镜像只记在 `images.json`（机器可读）和 `IMAGES.md`（目录）。CI 用 Docker `build-arg DSH_VERSION=<版本>` 烘焙，不把该版本写进仓库 pin 或 `GITHUB_ENV`。
 
 只改 Dockerfile / 脚本、仍打包同一 npm 版本时：定时任务不会重打。要覆盖同一镜像 tag，用 Actions 手动跑 **Publish image**，填 `version` 并打开 `force`。
 
-升级上游 DSH 时：定时任务会把 pin 改成新的最高已发布版本；不要手工打 `dsh-v*` tag。
-
-校验：
+校验本地默认文件是否彼此一致（与 catalog 最高版本无关）：
 
 ```bash
 make version-check
@@ -43,7 +41,7 @@ Registry（Docker Hub / 个人版 ACR）允许同名 tag 覆盖，但 **定时�
 
 要重打某一版：Actions → Publish image → `version` 填 npm 版本（如 `0.2.3-alpha.2`）→ 打开 `force`。成功后会更新清单里这一行的 digest 和构建 commit，不改 git tag。
 
-本地 `make push` 仍会推当前 pin，可能覆盖 registry 上的同名 tag；清单不会自动改，需要再跑一次上面的手动流程，或直接改 `images.json` 后执行 `python3 scripts/dsh_catalog.py render`。
+本地 `make push` 仍会推当前本地默认版本，可能覆盖 registry 上的同名 tag；清单不会自动改，需要再跑一次上面的手动流程，或直接改 `images.json` 后执行 `python3 scripts/dsh_catalog.py render`。
 
 ## 本地构建与冒烟
 
@@ -59,14 +57,14 @@ make smoke
 
 Workflow：`.github/workflows/publish.yml`（一条）。决策在 `scripts/dsh_catalog.py`。
 
-每次运行最多发布一个版本：
+每次运行可以清空整条积压队列：
 
 1. 每 6 小时（或手动 **workflow_dispatch**）列出上游 `dsh-v*`。
 2. 「新」= 比 `images.json` 里已发布的 **最高版本** 更高。
-3. 在这些新版本里取 **最低** 的一个；已在清单里的不打；在跳过表里的不打、也不挡住更高版本。
-4. 始终 checkout `main`。若目标版本高于当前 pin，先改 pin，再构建。
+3. 排队所有新版本（升序，最旧先打）；已在清单里的不打；在跳过表里的不打、也不挡住更高版本。
+4. 始终 checkout `main`。对队列里每个版本用 `build-arg` 构建，**不**改 Makefile / Dockerfile 里的本地默认。
 5. 两个 registry 都已有该 tag 时，只补记清单，不重建。
-6. 构建成功后写入 `images.json` / `IMAGES.md`（最新在前）并推到 `main`。失败则写入跳过表，**不**改 pin。
+6. 构建成功后写入 `images.json` / `IMAGES.md`（最新在前）并推到 `main`。某一个失败则写入跳过表，**继续**打后面的版本。
 
 镜像目录是 [IMAGES.md](IMAGES.md)，不是 GitHub Releases。
 
@@ -90,8 +88,8 @@ Workflow：`.github/workflows/publish.yml`
 务实做法：
 
 - 日常：`docker pull …:0.2.3-alpha.2` 与 npm 同版本。
-- 若你希望「始终等于仓库当前 pin」：在 compose 里写死 `DSH_IMAGE_VERSION`，升级时改 pin + 重拉，而不是依赖 `latest`。
-- 以后若稳定版 `0.2.x` 出洞且只维护一条推荐线，可**额外**推 `latest` 指向该稳定 semver；RC 阶段若要滚动跟踪，可考虑模仿上游推别名 **`next`**（指向当前 `DSH_VERSION`），仍不推荐 `latest`。
+- 若你希望 compose 钉死某一版：在 `.env` 里写 `DSH_IMAGE_VERSION`，升级时改环境变量 + 重拉，而不是依赖 `latest`。
+- 以后若稳定版 `0.2.x` 出洞且只维护一条推荐线，可**额外**推 `latest` 指向该稳定 semver；RC 阶段若要滚动跟踪，可考虑模仿上游推别名 **`next`**（指向 catalog 最高已发布版本），仍不推荐 `latest`。
 
 ### GitHub Actions secrets
 

@@ -52,9 +52,13 @@ push: version-check
 pull:
 	docker pull $(IMAGE):$(IMAGE_VERSION)
 
+# Local default DSH_VERSION must agree across Dockerfile/Makefile/compose/.env.example.
+# CI publish does not rewrite that default; images.json is the bake ledger.
 version-check:
 	./scripts/check-version-consistency.sh \
-		$(DSH_VERSION) $(PNPM_VERSION) $(UV_VERSION)
+		$$(sed -n 's/^DSH_VERSION ?= //p' Makefile) \
+		$$(sed -n 's/^PNPM_VERSION ?= //p' Makefile) \
+		$$(sed -n 's/^UV_VERSION ?= //p' Makefile)
 
 verify: version-check
 

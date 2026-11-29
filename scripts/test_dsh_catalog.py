@@ -35,6 +35,10 @@ def catalog_with(*published: str, skipped: tuple[str, ...] = ()) -> dict:
     }
 
 
+def queue_of(chosen: dict[str, str]) -> list[str]:
+    return json.loads(chosen["versions"])
+
+
 class VersionOrderTest(unittest.TestCase):
     def test_newest_first(self) -> None:
         ordered = [
@@ -50,37 +54,34 @@ class VersionOrderTest(unittest.TestCase):
 
 
 class PlanTest(unittest.TestCase):
-    def test_picks_lowest_newer_than_catalog(self) -> None:
+    def test_queues_all_newer_oldest_first(self) -> None:
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM | {"0.2.3-alpha.3", "0.2.3-alpha.4"},
             catalog=catalog_with("0.2.3-alpha.2", "0.2.2-rc.5"),
-            main_pin="0.2.3-alpha.2",
         )
         self.assertEqual("publish", chosen["action"])
+        self.assertEqual(["0.2.3-alpha.3", "0.2.3-alpha.4"], queue_of(chosen))
         self.assertEqual("0.2.3-alpha.3", chosen["version"])
-        self.assertEqual("true", chosen["bump_pin"])
 
     def test_skipped_does_not_block_later_version(self) -> None:
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM | {"0.2.3-alpha.3", "0.2.3-alpha.4"},
             catalog=catalog_with("0.2.3-alpha.2", skipped=("0.2.3-alpha.3",)),
-            main_pin="0.2.3-alpha.2",
         )
-        self.assertEqual("0.2.3-alpha.4", chosen["version"])
+        self.assertEqual(["0.2.3-alpha.4"], queue_of(chosen))
 
     def test_does_not_backfill_older_missing_versions(self) -> None:
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM,
             catalog=catalog_with("0.2.3-alpha.2"),
-            main_pin="0.2.2-alpha.3",
         )
         self.assertEqual("none", chosen["action"])
+        self.assertEqual([], queue_of(chosen))
 
     def test_already_published_is_not_rebuilt(self) -> None:
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM,
             catalog=catalog_with("0.2.3-alpha.2"),
-            main_pin="0.2.3-alpha.2",
             force="0.2.3-alpha.2",
         )
         self.assertEqual("none", chosen["action"])
@@ -89,31 +90,32 @@ class PlanTest(unittest.TestCase):
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM,
             catalog=catalog_with("0.2.3-alpha.2"),
-            main_pin="0.2.3-alpha.2",
             force="0.2.3-alpha.2",
             force_rebuild=True,
         )
         self.assertEqual("rebuild", chosen["action"])
-        self.assertEqual("false", chosen["bump_pin"])
+        self.assertEqual(["0.2.3-alpha.2"], queue_of(chosen))
 
-    def test_force_older_unpublished_does_not_move_pin(self) -> None:
+    def test_force_older_unpublished(self) -> None:
         chosen = dsh_catalog.plan(
             upstream=UPSTREAM,
             catalog=catalog_with("0.2.3-alpha.2"),
-            main_pin="0.2.3-alpha.2",
             force="0.2.3-alpha.1",
         )
         self.assertEqual("publish", chosen["action"])
-        self.assertEqual("false", chosen["bump_pin"])
+        self.assertEqual(["0.2.3-alpha.1"], queue_of(chosen))
 
     def test_force_unknown_version_errors(self) -> None:
         with self.assertRaises(dsh_catalog.CatalogError):
             dsh_catalog.plan(
                 upstream=UPSTREAM,
                 catalog=catalog_with("0.2.3-alpha.2"),
-                main_pin="0.2.3-alpha.2",
                 force="9.9.9",
             )
+
+    def test_empty_published_catalog_errors(self) -> None:
+        with self.assertRaises(dsh_catalog.CatalogError):
+            dsh_catalog.plan(upstream=UPSTREAM, catalog=catalog_with())
 
 
 class CatalogWriteTest(unittest.TestCase):
