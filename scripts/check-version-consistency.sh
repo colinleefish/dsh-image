@@ -42,7 +42,8 @@ require_literal .github/workflows/publish.yml "registry.cn-beijing.aliyuncs.com/
 require_literal Dockerfile "ARG NPM_DSH_REGISTRY=https://registry.npmjs.org"
 
 require_literal Dockerfile "HOME=/home/node"
-require_literal Dockerfile "WORKDIR /home/node/workspace"
+require_literal Dockerfile "WORKDIR /home/node"
+require_literal scripts/entrypoint.sh 'cd "${workspace}"'
 require_literal Dockerfile "XDG_CONFIG_HOME=/home/node/.config"
 require_literal Dockerfile "store-dir="
 require_literal Dockerfile "pnpm-store"
