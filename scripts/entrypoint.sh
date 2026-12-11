@@ -33,6 +33,7 @@ workspace="/home/node/workspace"
 config_home="${XDG_CONFIG_HOME:-${home}/.config}"
 
 mkdir -p "${dsh_home}/pnpm-store" "${dsh_home}" "${config_home}/pnpm" "${workspace}"
+cd "${workspace}" || exit 1
 pnpm_rc="${config_home}/pnpm/rc"
 if [ ! -f "${pnpm_rc}" ]; then
   printf 'store-dir=%s\n' "${dsh_home}/pnpm-store" > "${pnpm_rc}"

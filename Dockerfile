@@ -89,7 +89,9 @@ RUN mkdir -p "${DSH_HOME}/pnpm-store" "${DSH_HOME}" /home/node/workspace /home/n
  && chown -R node:node /home/node
 
 USER node
-WORKDIR /home/node/workspace
+# Not /home/node/workspace: when /home/node is an empty volume, the runtime
+# creates a missing WORKDIR as root. The entrypoint creates workspace and cd's in.
+WORKDIR /home/node
 
 EXPOSE 3080
 
