@@ -1,6 +1,13 @@
 {
   "published": [
     {
+      "version": "0.4.0-alpha.2",
+      "git": "894f7f0980876e0af4fb509087ba3f5c3f9cbd70",
+      "dockerhub": "sha256:20bd1f7c5503754a94a645f20c8f0b778956180aa521934a1cd35a27626efd41",
+      "acr": "sha256:20bd1f7c5503754a94a645f20c8f0b778956180aa521934a1cd35a27626efd41",
+      "published_at": "2026-12-26T12:57:02Z"
+    },
+    {
       "version": "0.4.0-alpha.1",
       "git": "1911f64ec189e66853212b21e14119fe24de1f68",
       "dockerhub": "sha256:9bb29357f67b64854cd2c4f87b0dee22f7f01618b5a9f6f167bd07a47f30991c",
