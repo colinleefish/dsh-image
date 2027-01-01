@@ -9,6 +9,7 @@ docker pull docker.io/colinleefish/dsh-image:<版本>
 
 | 版本 | ACR digest | Docker Hub digest | 构建 commit | 发布于 |
 | --- | --- | --- | --- | --- |
+| `0.4.1-alpha.2` | `sha256:265aa302c52db78103f402b21781a51121ddffb1defdd069cedbe4ac936a7187` | `sha256:265aa302c52db78103f402b21781a51121ddffb1defdd069cedbe4ac936a7187` | [`88a42d1`](https://github.com/colinleefish/dsh-image/commit/88a42d18e68e25324d45065edb58483eb7a89ad6) | 2027-01-01T19:57:59Z |
 | `0.4.1-alpha.1` | `sha256:91f5a4fd6ebeab2cf4d6aef02de3cd807bae594151fea6692cbb9e7b2184593a` | `sha256:91f5a4fd6ebeab2cf4d6aef02de3cd807bae594151fea6692cbb9e7b2184593a` | [`276b12e`](https://github.com/colinleefish/dsh-image/commit/276b12eb4d42d1df59b72342e17cafaf4edc57de) | 2026-12-29T15:41:16Z |
 | `0.4.0-rc.2` | `sha256:7fbb1bf2cd4bde0be6e7d219d70406a999617cc96abe35ff370fcd5b27240856` | `sha256:7fbb1bf2cd4bde0be6e7d219d70406a999617cc96abe35ff370fcd5b27240856` | [`276b12e`](https://github.com/colinleefish/dsh-image/commit/276b12eb4d42d1df59b72342e17cafaf4edc57de) | 2026-12-29T15:13:19Z |
 | `0.4.0-rc.1` | `sha256:3bd66ad90322f236c3b73dfa9e58df7677175794964544e2ddfee6e08ebde22b` | `sha256:3bd66ad90322f236c3b73dfa9e58df7677175794964544e2ddfee6e08ebde22b` | [`a026672`](https://github.com/colinleefish/dsh-image/commit/a026672bcc285982c165c831cfdcc5ea7f7bd9e0) | 2026-12-26T21:47:59Z |
